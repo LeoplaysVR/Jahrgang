@@ -1,0 +1,81 @@
+# Jahrgang – baut die Android-App und veröffentlicht sie unter "Releases"
+# Speicherort im Repository: .github/workflows/build.yml
+
+name: Jahrgang APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Repository holen
+        uses: actions/checkout@v4
+
+      - name: 2. Projekt vorbereiten (ZIP automatisch entpacken)
+        run: |
+          if [ -f app/build.gradle.kts ]; then
+            echo "Projekt liegt bereits entpackt vor."
+          else
+            ZIP=$(find . -maxdepth 2 -name "*.zip" -not -path "./.git/*" | head -n 1)
+            if [ -z "$ZIP" ]; then
+              echo "::error::Keine Projekt-ZIP gefunden. Lade Jahrgang-Projekt.zip ins Repository hoch."
+              ls -la
+              exit 1
+            fi
+            echo "Entpacke $ZIP"
+            rm -rf /tmp/proj && mkdir -p /tmp/proj
+            unzip -o -q "$ZIP" -d /tmp/proj
+            SETTINGS=$(find /tmp/proj -name settings.gradle.kts | head -n 1)
+            if [ -z "$SETTINGS" ]; then
+              echo "::error::In $ZIP ist kein Android-Projekt (settings.gradle.kts fehlt)."
+              exit 1
+            fi
+            cp -r "$(dirname "$SETTINGS")"/. .
+          fi
+
+      - name: 3. Java 17 installieren
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 4. Signaturschlüssel wiederverwenden (damit Updates klappen)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: jahrgang-debug-keystore
+
+      - name: 5. Gradle installieren
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: 6. App bauen
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk Jahrgang.apk
+
+      - name: 7. Als Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" Jahrgang.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Jahrgang Build ${{ github.run_number }}" \
+            --notes "Automatisch gebaut. Jahrgang.apk herunterladen und auf dem Android-Handy installieren." \
+            --latest
+
+      - name: 8. Zusätzlich als Artifact speichern
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jahrgang-APK
+          path: Jahrgang.apk
